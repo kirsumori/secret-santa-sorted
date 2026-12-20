@@ -1,163 +1,248 @@
 
 import { useState } from "react";
+
 import Home from "./pages/Home";
 import CreateGroup from "./pages/CreateGroup";
 import JoinGroup from "./pages/JoinGroup";
+import AlreadyInGroup from "./pages/AlreadyInGroup";
 import JoinSuccess from "./pages/JoinSuccess";
 import GroupDashboard from "./pages/GroupDashboard";
 import RevealSanta from "./pages/RevealSanta";
+
+import {
+  createGroup as apiCreateGroup,
+  joinGroup as apiJoinGroup,
+  returnToGroup as apiReturnToGroup,
+  getGroup,
+  generateAssignments,
+  getAssignment,
+} from "./services/api";
+
 import "./App.css";
 import "./styles/Pages.css";
 
 function App() {
   const [page, setPage] = useState("home");
-  const [groups, setGroups] = useState(() => {
-    return JSON.parse(localStorage.getItem("secretSantaGroups") || "{}");
-  });
   const [activeGroup, setActiveGroup] = useState(null);
   const [currentMember, setCurrentMember] = useState("");
+  const [recipient, setRecipient] = useState("");
   const [error, setError] = useState("");
 
-  function saveGroups(updatedGroups) {
-    setGroups(updatedGroups);
-    localStorage.setItem("secretSantaGroups", JSON.stringify(updatedGroups));
+  function makeParticipantId() {
+    return crypto.randomUUID();
   }
 
-  function createGroup(details) {
-    const code = "SANTA" + Math.random().toString(36).substring(2, 7).toUpperCase();
-
-    const members = details.includeOrganiser
-      ? [details.organiserName]
-      : [];
-
-    const newGroup = {
-      ...details,
-      code,
-      members,
-      assignments: null
+  function normalizeGroup(data, participantId = null) {
+    return {
+      groupId: data.group.groupId,
+      groupName: data.group.groupName,
+      organiserName: data.group.createdBy,
+      code: data.group.invitationCode,
+      budget: data.group.budget,
+      eventDate: data.group.exchangeDate,
+      members: (data.participants || []).map(
+        (person) => person.name
+      ),
+      assignments: data.drawStarted ? true : null,
+      participantId,
     };
-
-    const updatedGroups = { ...groups, [code]: newGroup };
-
-    saveGroups(updatedGroups);
-    setActiveGroup(newGroup);
-    setCurrentMember(details.organiserName);
-    setPage("dashboard");
   }
 
-  function joinGroup(code, name) {
-    const group = groups[code];
+  // Create a new group
+  async function createGroup(details) {
+    try {
+      setError("");
 
-    if (!group) {
-      setError("Invalid invitation code. Please check and try again.");
-      return;
+      const response = await apiCreateGroup(details);
+
+      const groupResponse = await getGroup(
+        response.group.groupId
+      );
+
+      const group = normalizeGroup(
+        groupResponse,
+        response.organiserParticipantId || null
+      );
+
+      setActiveGroup(group);
+      setCurrentMember(details.organiserName);
+      setPage("dashboard");
+    } catch (err) {
+      setError(err.message || "Unable to create group.");
     }
-
-    if (group.members.some(member => member.toLowerCase() === name.toLowerCase())) {
-      setError("This name has already joined the group.");
-      return;
-    }
-
-    if (group.assignments) {
-      setError("The Secret Santa draw has already started.");
-      return;
-    }
-
-    const updatedGroup = {
-      ...group,
-      members: [...group.members, name]
-    };
-
-    const updatedGroups = { ...groups, [code]: updatedGroup };
-
-    saveGroups(updatedGroups);
-    setActiveGroup(updatedGroup);
-    setCurrentMember(name);
-    setError("");
-    setPage("joinSuccess");
   }
 
-  function startDraw() {
-    const members = [...activeGroup.members];
+  // Join as a new participant
+  async function joinGroup(code, name) {
+    try {
+      setError("");
 
-    if (members.length < 2) {
-      setError("At least two participants are needed.");
-      return;
+      const participantId = makeParticipantId();
+
+      const response = await apiJoinGroup(
+        code,
+        name,
+        participantId
+      );
+
+      const groupResponse = await getGroup(response.groupId);
+
+      const group = normalizeGroup(
+        groupResponse,
+        participantId
+      );
+
+      setActiveGroup(group);
+      setCurrentMember(name);
+      setPage("joinSuccess");
+    } catch (err) {
+      setError(err.message || "Unable to join group.");
     }
-
-    let recipients = [...members];
-    let attempts = 0;
-
-    do {
-      recipients = [...members].sort(() => Math.random() - 0.5);
-      attempts++;
-    } while (
-      recipients.some((recipient, index) => recipient === members[index]) &&
-      attempts < 1000
-    );
-
-    if (recipients.some((recipient, index) => recipient === members[index])) {
-      setError("Could not create assignments. Please try again.");
-      return;
-    }
-
-    const assignments = {};
-
-    members.forEach((member, index) => {
-      assignments[member] = recipients[index];
-    });
-
-    const updatedGroup = { ...activeGroup, assignments };
-    const updatedGroups = {
-      ...groups,
-      [activeGroup.code]: updatedGroup
-    };
-
-    saveGroups(updatedGroups);
-    setActiveGroup(updatedGroup);
-    setError("");
   }
 
-  function showReveal() {
-    setPage("reveal");
+  // Return as an existing participant
+  async function returnToGroup(code, name) {
+    try {
+      setError("");
+
+      const response = await apiReturnToGroup(code, name);
+
+      const groupResponse = await getGroup(response.groupId);
+
+      const group = normalizeGroup(
+        groupResponse,
+        response.participantId
+      );
+
+      setActiveGroup(group);
+      setCurrentMember(response.name);
+      setPage("dashboard");
+    } catch (err) {
+      setError(
+        err.message || "Unable to return to your group."
+      );
+    }
   }
 
-  function goToDashboard() {
-    const updatedGroup = groups[activeGroup.code];
-    setActiveGroup(updatedGroup);
-    setPage("dashboard");
+  // Start Secret Santa draw
+  async function startDraw() {
+    try {
+      setError("");
+
+      await generateAssignments(activeGroup.groupId);
+
+      setActiveGroup({
+        ...activeGroup,
+        assignments: true,
+      });
+    } catch (err) {
+      setError(err.message || "Unable to start the draw.");
+    }
+  }
+
+  // Reveal Secret Santa assignment
+  async function showReveal() {
+    try {
+      setError("");
+
+      if (!activeGroup.participantId) {
+        setError(
+          "You are not registered as a participant in this group."
+        );
+        return;
+      }
+
+      const response = await getAssignment(
+        activeGroup.participantId,
+        activeGroup.groupId
+      );
+
+      setRecipient(response.receiver.name);
+      setPage("reveal");
+    } catch (err) {
+      setError(
+        err.message ||
+        "Your Secret Santa assignment is not available yet."
+      );
+    }
+  }
+
+  // Refresh dashboard information
+  async function goToDashboard() {
+    try {
+      setError("");
+
+      const response = await getGroup(activeGroup.groupId);
+
+      const updatedGroup = normalizeGroup(
+        response,
+        activeGroup.participantId
+      );
+
+      setActiveGroup(updatedGroup);
+      setPage("dashboard");
+    } catch (err) {
+      setError(err.message || "Unable to load group details.");
+    }
   }
 
   return (
     <>
       {page === "home" && (
         <Home
-          onCreate={() => setPage("create")}
+          onCreate={() => {
+            setError("");
+            setPage("create");
+          }}
           onJoin={() => {
             setError("");
             setPage("join");
+          }}
+          onAlreadyInGroup={() => {
+            setError("");
+            setPage("alreadyInGroup");
           }}
         />
       )}
 
       {page === "create" && (
-        <CreateGroup
-          onCreate={createGroup}
-          onBack={() => setPage("home")}
-        />
+        <>
+          <CreateGroup
+            onCreate={createGroup}
+            onBack={() => {
+              setError("");
+              setPage("home");
+            }}
+          />
+          {error && <p className="error-message">{error}</p>}
+        </>
       )}
 
       {page === "join" && (
-        <JoinGroup
-          onJoin={joinGroup}
+        <>
+          <JoinGroup
+            onJoin={joinGroup}
+            onBack={() => {
+              setError("");
+              setPage("home");
+            }}
+          />
+          {error && <p className="error-message">{error}</p>}
+        </>
+      )}
+
+      {page === "alreadyInGroup" && (
+        <AlreadyInGroup
+          onReturn={returnToGroup}
           onBack={() => {
             setError("");
             setPage("home");
           }}
+          error={error}
         />
       )}
 
-      {page === "joinSuccess" && (
+      {page === "joinSuccess" && activeGroup && (
         <JoinSuccess
           groupName={activeGroup.groupName}
           onContinue={goToDashboard}
@@ -178,7 +263,7 @@ function App() {
       {page === "reveal" && activeGroup && (
         <RevealSanta
           groupName={activeGroup.groupName}
-          recipient={activeGroup.assignments?.[currentMember]}
+          recipient={recipient}
           onBack={goToDashboard}
         />
       )}

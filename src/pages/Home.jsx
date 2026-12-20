@@ -1,5 +1,5 @@
 
-function Home({ onCreate, onJoin }) {
+function Home({ onCreate, onJoin, onAlreadyInGroup }) {
   return (
     <div className="app">
       <nav className="navbar">
@@ -45,6 +45,15 @@ function Home({ onCreate, onJoin }) {
 
             <div className="hero-note">
               🎄 Free to use · Easy to organise · Always secret
+            </div>
+
+            <div style={{ marginTop: "20px" }}>
+              <button
+                className="secondary-button"
+                onClick={onAlreadyInGroup}
+              >
+                Already in a group? Return to your group →
+              </button>
             </div>
           </div>
 
